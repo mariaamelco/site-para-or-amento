@@ -202,3 +202,50 @@
 .doc-pages {
   scrollbar-width: thin;
 }
+
+/*
+ * Barra de rolagem fina e discreta no computador e inexistente no celular
+ * (onde o toque já indica a rolagem).
+ */
+.scroll-slim {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0, 0, 0, 0.2) transparent;
+}
+
+.scroll-slim::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.scroll-slim::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.scroll-slim::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background-color: rgba(0, 0, 0, 0.2);
+}
+
+.scroll-slim:hover::-webkit-scrollbar-thumb,
+.scroll-slim:focus-visible::-webkit-scrollbar-thumb {
+  background-color: rgba(0, 0, 0, 0.35);
+}
+
+@media (pointer: coarse) {
+  .scroll-slim {
+    scrollbar-width: none;
+  }
+
+  .scroll-slim::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Rola por toque, roda e teclado, mas sem barra visível (listas curtas). */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

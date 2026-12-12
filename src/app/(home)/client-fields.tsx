@@ -5,6 +5,7 @@ import {
   Form,
   useFormContext,
 } from "@/components/layout/Form/form.layout";
+import { DateFieldLayout } from "@/components/layout/Form/input/date-field.layout";
 import { InputLayout } from "@/components/layout/Form/input/input.layout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -37,7 +38,7 @@ function ClientFieldsBody({ idPrefix }: { idPrefix: "o" | "r" }) {
           autoComplete="off"
           placeholder="Nome ou empresa"
         />
-        <InputLayout<ClientFieldsValue> name="data" label="Data" type="date" />
+        <DateFieldLayout<ClientFieldsValue> name="data" label="Data" />
       </div>
       <Label htmlFor={`${idPrefix}-cnpj`} className="text-[13px] font-normal">
         <Checkbox

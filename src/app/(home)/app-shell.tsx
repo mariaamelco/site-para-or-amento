@@ -11,6 +11,7 @@ import { ReceiptForm } from "./receipt-form";
 import { useCatalog } from "@/lib/hooks/catalog";
 import { useDesktopPreview } from "@/lib/hooks/desktop-preview";
 import { useDocumentId } from "@/lib/hooks/document-id";
+import { useDocumentPrefill } from "@/lib/hooks/document-prefill";
 import { useFlash } from "@/lib/hooks/flash";
 import { useHeaderImage } from "@/lib/hooks/header-image";
 import { usePersistedState } from "@/lib/hooks/persisted-state";
@@ -34,6 +35,7 @@ import { defaultBudget, defaultReceipt } from "@/lib/documents";
 import { formErrors, formIsValid } from "@/lib/form";
 import { saveHistoryEntry } from "@/lib/history-store";
 import { budgetFormSchema, validateBudgetItems } from "@/lib/schemas/budget";
+import type { DocumentPrefill } from "@/lib/schemas/document-prefill";
 import { receiptFormSchema } from "@/lib/schemas/receipt";
 import { STORAGE_KEYS, signatureKeys } from "@/lib/storage";
 import type {
@@ -215,6 +217,33 @@ export function AppShell({ company }: { company: CompanyId }) {
   const showNotice = useCallback((text: string, kind: Notice["kind"] = "") => {
     setNotice({ text, kind });
   }, []);
+
+  /**
+   * Pedido de documento vindo do agendamento: aplica o cliente e o tipo uma
+   * única vez, na montagem, e apaga o pedido.
+   */
+  const applyPrefill = useCallback(
+    (prefill: DocumentPrefill) => {
+      const client = prefill.client?.trim();
+      if (client) {
+        if (prefill.mode === "budget") {
+          setOrc((doc) => ({ ...doc, cliente: client }));
+        } else {
+          setRec((doc) => ({ ...doc, cliente: client }));
+        }
+      }
+      setMode(prefill.mode === "budget" ? "orc" : "rec");
+      setNotice({
+        text: client
+          ? "Cliente preenchido pelo agendamento. Confira os itens e exporte."
+          : "Documento aberto pelo agendamento.",
+        kind: "ok",
+      });
+    },
+    [setMode, setOrc, setRec],
+  );
+
+  useDocumentPrefill(applyPrefill);
 
   function focusField(id: string) {
     requestAnimationFrame(() => document.getElementById(id)?.focus());

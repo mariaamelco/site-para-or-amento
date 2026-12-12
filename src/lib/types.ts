@@ -64,6 +64,26 @@ export interface SignatureSettings {
   name: string;
 }
 
+/** Cores disponíveis para um evento da agenda. */
+export type EventColor = "red" | "orange" | "green" | "blue" | "violet" | "gray";
+
+/**
+ * Evento da agenda. `start`, `end`, `createdAt` e `expiresAt` são timestamps em
+ * milissegundos. O evento expira 1 mês depois da criação e não aparece mais
+ * depois disso.
+ */
+export interface CalendarEvent {
+  id: string;
+  title: string;
+  start: number;
+  end: number;
+  color: EventColor;
+  /** Nome do cliente ligado ao agendamento (opcional). */
+  client?: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
 interface HistoryEntryBase {
   /** Id do documento quando foi salvo: salvar de novo atualiza a mesma entrada. */
   id: string;

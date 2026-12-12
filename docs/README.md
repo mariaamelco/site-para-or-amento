@@ -1,8 +1,9 @@
 # Documentação do J&M System
 
-O J&M System monta **orçamentos e recibos** no navegador. A aplicação é **Next.js 16
-(App Router) + TypeScript + Tailwind CSS 4**, com componentes [shadcn/ui](https://ui.shadcn.com)
-sobre [Base UI](https://base-ui.com). O documento A4 é desenhado em `<canvas>` e
+O J&M System monta **orçamentos e recibos** no navegador e mantém uma **agenda de
+agendamentos** simples. A aplicação é **Next.js 16 (App Router) + TypeScript +
+Tailwind CSS 4**, com componentes [shadcn/ui](https://ui.shadcn.com) sobre
+[Base UI](https://base-ui.com). O documento A4 é desenhado em `<canvas>` e
 exportado em PDF ou PNG; nada é enviado para um servidor.
 
 > **Regra obrigatória.** Toda pessoa ou agente de IA que altere este repositório

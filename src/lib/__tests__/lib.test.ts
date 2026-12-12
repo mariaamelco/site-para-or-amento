@@ -9,7 +9,9 @@ import {
 import { COMPANY_IDS, getCompany } from "@/lib/companies";
 import { documentName } from "@/lib/document/download";
 import { companyIdSchema, parseCompanyId } from "@/lib/schemas/company";
-import { signatureKeys } from "@/lib/storage";
+import { documentPrefillSchema } from "@/lib/schemas/document-prefill";
+import { queueDocumentPrefill, takeDocumentPrefill } from "@/lib/document-prefill";
+import { signatureKeys, STORAGE_KEYS } from "@/lib/storage";
 import { defaultBudget, defaultReceipt } from "@/lib/documents";
 import { brDate, fmt, maskCNPJ, parseMoney, productId } from "@/lib/format";
 import { historyEntryFrom, quoteText } from "@/lib/history";
@@ -28,7 +30,29 @@ import {
 import { receiptFormSchema } from "@/lib/schemas/receipt";
 import { formErrors, formIsValid } from "@/lib/form";
 import { budgetTotal, receiptTotal } from "@/lib/totals";
-import type { BudgetDoc, BudgetItem } from "@/lib/types";
+import {
+  addMonthsClamped,
+  dateKey,
+  parseDateTimeLocal,
+  toDateTimeLocal,
+} from "@/lib/dates";
+import {
+  HOUR_HEIGHT,
+  eventCountLabel,
+  eventsOnDay,
+  formatShortDate,
+  hourRange,
+  layoutDay,
+} from "@/lib/events";
+import { formatMonthTitle, monthGrid } from "@/lib/calendar";
+import {
+  calendarEventSchema,
+  EVENT_CLIENT_MAX,
+  eventExpired,
+  eventExpiresAt,
+  eventFormSchema,
+} from "@/lib/schemas/event";
+import type { BudgetDoc, BudgetItem, CalendarEvent } from "@/lib/types";
 
 describe("parseMoney", () => {
   test("aceita os formatos digitados pelo usuário", () => {
@@ -490,5 +514,341 @@ describe("histórico: prazo de 30 dias", () => {
 
   test("data inválida conta como vencida", () => {
     expect(historyEntryExpired({ savedAt: "ontem" })).toBe(true);
+  });
+});
+
+describe("agenda: datas", () => {
+  test("soma meses sem estourar o fim do mês", () => {
+    expect(dateKey(addMonthsClamped(new Date(2026, 0, 31).getTime(), 1))).toBe(
+      "2026-02-28",
+    );
+    expect(dateKey(addMonthsClamped(new Date(2026, 11, 15).getTime(), 1))).toBe(
+      "2027-01-15",
+    );
+  });
+
+  test("datetime-local vai e volta sem perder o horário", () => {
+    const time = new Date(2026, 11, 10, 9, 30).getTime();
+    expect(toDateTimeLocal(time)).toBe("2026-12-10T09:30");
+    expect(parseDateTimeLocal("2026-12-10T09:30")).toBe(time);
+    expect(parseDateTimeLocal("")).toBeNaN();
+    expect(parseDateTimeLocal("10/12/2026 09:30")).toBeNaN();
+  });
+});
+
+describe("agenda: prazo de 1 mês", () => {
+  test("expira 1 mês depois da criação", () => {
+    const createdAt = new Date(2026, 0, 31, 12, 0).getTime();
+    expect(dateKey(eventExpiresAt(createdAt))).toBe("2026-02-28");
+  });
+
+  test("vence a partir do instante de expiração", () => {
+    const expiresAt = new Date(2026, 1, 28, 12, 0).getTime();
+    expect(eventExpired({ expiresAt }, expiresAt - 1)).toBe(false);
+    expect(eventExpired({ expiresAt }, expiresAt)).toBe(true);
+    expect(eventExpired({ expiresAt }, expiresAt + 1)).toBe(true);
+  });
+});
+
+describe("agenda: validação do formulário (zod)", () => {
+  const valid = {
+    title: "Reunião com o cliente",
+    client: "",
+    start: "2026-12-10T09:00",
+    end: "2026-12-10T10:00",
+    color: "blue",
+  };
+
+  test("aceita um agendamento completo", () => {
+    expect(eventFormSchema.safeParse(valid).success).toBe(true);
+    expect(formIsValid(formErrors(eventFormSchema, valid))).toBe(true);
+  });
+
+  test("aceita sem cliente e limpa os espaços do nome", () => {
+    const withoutClient = eventFormSchema.safeParse({
+      title: "Dentista",
+      start: "2026-12-10T09:00",
+      end: "2026-12-10T10:00",
+      color: "green",
+    });
+    expect(withoutClient.success).toBe(true);
+    expect(withoutClient.data?.client).toBe("");
+
+    const trimmed = eventFormSchema.safeParse({ ...valid, client: "  Ana  " });
+    expect(trimmed.data?.client).toBe("Ana");
+  });
+
+  test("recusa nome de cliente longo demais", () => {
+    const errors = formErrors(eventFormSchema, {
+      ...valid,
+      client: "a".repeat(EVENT_CLIENT_MAX + 1),
+    });
+    expect(errors.client).toBe("O nome do cliente é muito longo.");
+  });
+
+  test("exige título", () => {
+    const errors = formErrors(eventFormSchema, { ...valid, title: "   " });
+    expect(errors.title).toBe("Informe o título do agendamento.");
+  });
+
+  test("exige início e fim", () => {
+    const errors = formErrors(eventFormSchema, {
+      ...valid,
+      start: "",
+      end: "",
+    });
+    expect(errors.start).toBe("Informe o início do agendamento.");
+    expect(errors.end).toBe("Informe o fim do agendamento.");
+  });
+
+  test("recusa fim anterior ou igual ao início", () => {
+    expect(
+      formErrors(eventFormSchema, {
+        ...valid,
+        start: "2026-12-10T10:00",
+        end: "2026-12-10T09:00",
+      }).end,
+    ).toBe("O fim deve ser depois do início.");
+    expect(
+      formErrors(eventFormSchema, {
+        ...valid,
+        start: "2026-12-10T10:00",
+        end: "2026-12-10T10:00",
+      }).end,
+    ).toBe("O fim deve ser depois do início.");
+  });
+});
+
+describe("agenda: leitura tolerante do IndexedDB", () => {
+  const row = {
+    id: "e1",
+    title: "Dentista",
+    start: new Date(2026, 11, 10, 9, 0).getTime(),
+    end: new Date(2026, 11, 10, 10, 0).getTime(),
+    color: "green",
+    createdAt: new Date(2026, 11, 1, 8, 0).getTime(),
+    expiresAt: new Date(2027, 0, 1, 8, 0).getTime(),
+  };
+
+  test("aceita um registro completo", () => {
+    const parsed = calendarEventSchema.safeParse(row);
+    expect(parsed.success).toBe(true);
+  });
+
+  test("ignora registros incompletos ou inválidos", () => {
+    expect(calendarEventSchema.safeParse({ ...row, id: "" }).success).toBe(
+      false,
+    );
+    expect(calendarEventSchema.safeParse({ ...row, title: "" }).success).toBe(
+      false,
+    );
+    expect(
+      calendarEventSchema.safeParse({ ...row, start: undefined }).success,
+    ).toBe(false);
+    expect(
+      calendarEventSchema.safeParse({ ...row, end: row.start }).success,
+    ).toBe(false);
+    expect(
+      calendarEventSchema.safeParse({ ...row, color: "rosa" }).success,
+    ).toBe(false);
+  });
+});
+
+describe("agenda: grade do mês", () => {
+  test("começa no domingo e completa as semanas", () => {
+    const cells = monthGrid(2026, 11);
+    expect(cells).toHaveLength(35);
+    expect(cells[0].key).toBe("2026-11-29");
+    expect(cells[0].inMonth).toBe(false);
+    expect(cells[2].key).toBe("2026-12-01");
+    expect(cells[2].inMonth).toBe(true);
+    expect(cells[cells.length - 1].key).toBe("2027-01-02");
+    expect(cells[cells.length - 1].inMonth).toBe(false);
+    expect(formatMonthTitle(2026, 11)).toBe("Dezembro 2026");
+  });
+
+  test("data curta do dia usa dd/mm/aa", () => {
+    expect(formatShortDate(new Date(2026, 11, 1).getTime())).toBe("01/12/26");
+    expect(formatShortDate(new Date(2027, 0, 25).getTime())).toBe("25/01/27");
+  });
+});
+
+describe("agenda: eventos por dia", () => {
+  const event: CalendarEvent = {
+    id: "e1",
+    title: "Viagem",
+    start: new Date(2026, 11, 30, 22, 0).getTime(),
+    end: new Date(2027, 0, 2, 2, 0).getTime(),
+    color: "orange",
+    createdAt: new Date(2026, 11, 1, 8, 0).getTime(),
+    expiresAt: new Date(2027, 0, 1, 8, 0).getTime(),
+  };
+
+  test("um evento de vários dias aparece em todos os dias que ocupa", () => {
+    const days = [30, 31].map((day) =>
+      eventsOnDay([event], new Date(2026, 11, day).getTime()),
+    );
+    expect(days[0]).toHaveLength(1);
+    expect(days[1]).toHaveLength(1);
+    expect(
+      eventsOnDay([event], new Date(2027, 0, 1).getTime()),
+    ).toHaveLength(1);
+    expect(eventsOnDay([event], new Date(2027, 0, 2).getTime())).toHaveLength(
+      1,
+    );
+    expect(eventsOnDay([event], new Date(2027, 0, 3).getTime())).toHaveLength(
+      0,
+    );
+  });
+
+  test("eventos sobrepostos ficam lado a lado", () => {
+    const day = new Date(2026, 11, 10).getTime();
+    const early: CalendarEvent = {
+      ...event,
+      id: "a",
+      title: "A",
+      start: new Date(2026, 11, 10, 9, 0).getTime(),
+      end: new Date(2026, 11, 10, 10, 0).getTime(),
+    };
+    const middle: CalendarEvent = {
+      ...event,
+      id: "b",
+      title: "B",
+      start: new Date(2026, 11, 10, 9, 30).getTime(),
+      end: new Date(2026, 11, 10, 10, 30).getTime(),
+    };
+    const later: CalendarEvent = {
+      ...event,
+      id: "c",
+      title: "C",
+      start: new Date(2026, 11, 10, 10, 30).getTime(),
+      end: new Date(2026, 11, 10, 11, 0).getTime(),
+    };
+
+    const layout = layoutDay([early, middle, later], day);
+    expect(layout).toHaveLength(3);
+    expect(layout[0].lane).toBe(0);
+    expect(layout[0].lanes).toBe(2);
+    expect(layout[1].lane).toBe(1);
+    expect(layout[1].lanes).toBe(2);
+    expect(layout[2].lane).toBe(0);
+    expect(layout[2].lanes).toBe(1);
+  });
+
+  test("a altura é proporcional à duração", () => {
+    const day = new Date(2026, 11, 10).getTime();
+    const [segment] = layoutDay(
+      [
+        {
+          id: "e1",
+          title: "Curto",
+          start: new Date(2026, 11, 10, 9, 0).getTime(),
+          end: new Date(2026, 11, 10, 9, 30).getTime(),
+          color: "blue",
+          createdAt: day,
+          expiresAt: day + 1000,
+        },
+      ],
+      day,
+    );
+    expect(segment.top).toBe(9 * HOUR_HEIGHT);
+    expect(segment.height).toBe(HOUR_HEIGHT / 2);
+  });
+
+  test("o intervalo de uma hora cheia do dia é o esperado", () => {
+    const day = new Date(2026, 11, 10).getTime();
+    expect(hourRange(day, 0).start).toBe(day);
+    expect(hourRange(day, 9).start).toBe(
+      new Date(2026, 11, 10, 9, 0).getTime(),
+    );
+    expect(hourRange(day, 23).end).toBe(
+      new Date(2026, 11, 11, 0, 0).getTime(),
+    );
+  });
+
+  test("rótulo de quantidade de agendamentos", () => {
+    expect(eventCountLabel(0)).toBe("sem agendamentos");
+    expect(eventCountLabel(1)).toBe("1 agendamento");
+    expect(eventCountLabel(2)).toBe("2 agendamentos");
+  });
+});
+
+describe("agenda: cliente e geração de documento", () => {
+  test("o registro guarda o cliente quando existe", () => {
+    const parsed = calendarEventSchema.safeParse({
+      id: "e1",
+      title: "Corte de cabelo",
+      client: "Ana",
+      start: new Date(2026, 11, 10, 9, 0).getTime(),
+      end: new Date(2026, 11, 10, 10, 0).getTime(),
+      color: "blue",
+      createdAt: new Date(2026, 11, 1, 8, 0).getTime(),
+      expiresAt: new Date(2027, 0, 1, 8, 0).getTime(),
+    });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.client).toBe("Ana");
+  });
+
+  test("registro antigo sem cliente continua válido", () => {
+    const parsed = calendarEventSchema.safeParse({
+      id: "e2",
+      title: "Corte de cabelo",
+      start: new Date(2026, 11, 10, 9, 0).getTime(),
+      end: new Date(2026, 11, 10, 10, 0).getTime(),
+      color: "blue",
+      createdAt: new Date(2026, 11, 1, 8, 0).getTime(),
+      expiresAt: new Date(2027, 0, 1, 8, 0).getTime(),
+    });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.client).toBeUndefined();
+  });
+
+  test("cliente estragado não derruba o agendamento", () => {
+    const parsed = calendarEventSchema.safeParse({
+      id: "e3",
+      title: "Corte de cabelo",
+      client: 42,
+      start: new Date(2026, 11, 10, 9, 0).getTime(),
+      end: new Date(2026, 11, 10, 10, 0).getTime(),
+      color: "blue",
+      createdAt: new Date(2026, 11, 1, 8, 0).getTime(),
+      expiresAt: new Date(2027, 0, 1, 8, 0).getTime(),
+    });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.client).toBeUndefined();
+  });
+
+  test("o pedido de documento aceita orçamento e recibo", () => {
+    expect(documentPrefillSchema.safeParse({ mode: "budget" }).success).toBe(
+      true,
+    );
+    expect(
+      documentPrefillSchema.safeParse({ mode: "receipt", client: " Ana " })
+        .data?.client,
+    ).toBe("Ana");
+    expect(documentPrefillSchema.safeParse({ mode: "outro" }).success).toBe(
+      false,
+    );
+  });
+
+  test("a fila do pedido é de uma posição e some ao ser lida", () => {
+    const store = new Map<string, string>();
+    const previous = globalThis.localStorage;
+    globalThis.localStorage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => void store.set(key, value),
+      removeItem: (key: string) => void store.delete(key),
+    } as Storage;
+
+    try {
+      queueDocumentPrefill({ mode: "budget", client: "Ana" });
+      queueDocumentPrefill({ mode: "receipt", client: "Bia" });
+      const taken = takeDocumentPrefill();
+      expect(taken).toEqual({ mode: "receipt", client: "Bia" });
+      expect(takeDocumentPrefill()).toBeNull();
+      expect(store.has(STORAGE_KEYS.prefill)).toBe(false);
+    } finally {
+      globalThis.localStorage = previous;
+    }
   });
 });

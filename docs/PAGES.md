@@ -1,12 +1,13 @@
 # Páginas e seções da tela
 
-As telas ficam em **duas rotas protegidas**: `/` (orçamento e recibo) e
-`/historico` (documentos salvos). Cada rota é composta por seções que moram na
-própria pasta da rota, em `src/app/(home)/` e `src/app/historico/`. O cabeçalho
-(marca, atalho entre as duas telas e sair) é compartilhado e vive em
-`src/components/app-header.tsx`, porque não depende do documento aberto nem da
-rota; as abas de modo são uma seção da página inicial. A regra de organização
-está em [ARCHITECTURE.md](./ARCHITECTURE.md#onde-colocar-código-novo).
+As telas ficam em **três rotas protegidas**: `/` (orçamento e recibo),
+`/historico` (documentos salvos) e `/agenda` (agenda de agendamentos). Cada rota
+é composta por seções que moram na própria pasta da rota, em `src/app/(home)/`,
+`src/app/historico/` e `src/app/agenda/`. O cabeçalho (marca, atalhos entre as
+telas e sair) é compartilhado e vive em `src/components/app-header.tsx`, porque
+não depende do documento aberto nem da rota; as abas de modo são uma seção da
+página inicial. A regra de organização está em
+[ARCHITECTURE.md](./ARCHITECTURE.md#onde-colocar-código-novo).
 
 ## Rotas
 
@@ -16,13 +17,15 @@ está em [ARCHITECTURE.md](./ARCHITECTURE.md#onde-colocar-código-novo).
 | — | `src/app/(home)/layout.tsx` | Layout da rota protegida: fundo da página e cabeçalho (`AppHeader`). |
 | `/historico` | `src/app/historico/page.tsx` | Carrega `HistoryShell` com `ssr: false` (IndexedDB e `localStorage`). Protegida pelo proxy. |
 | — | `src/app/historico/layout.tsx` | Layout da rota do histórico: o mesmo fundo e o mesmo `AppHeader`. |
+| `/agenda` | `src/app/agenda/page.tsx` | Carrega `AgendaShell` com `ssr: false` (IndexedDB). Protegida pelo proxy. |
+| — | `src/app/agenda/layout.tsx` | Layout da rota da agenda: o mesmo fundo e o mesmo `AppHeader`. |
 | `/auth` | `src/app/auth/page.tsx` | Renderiza `LoginScreen`; grava o cookie `jm_auth` e volta para `/`. |
 | — | `src/app/layout.tsx` | Layout raiz: metadados, `lang="pt-BR"`, fontes e `globals.css`. |
 | — | `src/proxy.ts` | Sem o cookie `jm_auth`, redireciona para `/auth`. |
 
 `(home)` é um **route group**: não aparece na URL. Serve para agrupar a rota e
-todas as suas seções. `historico` é uma pasta normal: entra na URL como
-`/historico`.
+todas as suas seções. `historico` e `agenda` são pastas normais: entram na URL
+como `/historico` e `/agenda`.
 
 ## Mapa da tela
 
@@ -34,8 +37,10 @@ flowchart TD
   Cookie --> Layout
   Proxy -->|com jm_auth| Layout["(home)/layout.tsx"]
   Proxy -->|com jm_auth| HistLayout["historico/layout.tsx"]
-  Layout --> Header["AppHeader<br/>BrandLogo + histórico/orçamento + Sair"]
+  Proxy -->|com jm_auth| AgendaLayout["agenda/layout.tsx"]
+  Layout --> Header["AppHeader<br/>BrandLogo + atalhos + Sair"]
   HistLayout --> Header
+  AgendaLayout --> Header
   Layout --> Root["/ — page.tsx"]
   Root --> Shell[app-shell]
   Shell --> Hooks["hooks<br/>lib/hooks/*.ts"]
@@ -55,6 +60,13 @@ flowchart TD
   HistPage --> HistShell[history-shell]
   HistShell --> Store
   HistShell --> Card["HistoryCard<br/>(declarado no próprio history-shell)"]
+  AgendaLayout --> AgendaPage["/agenda — page.tsx"]
+  AgendaPage --> AgendaShell[agenda-shell]
+  AgendaShell --> AgendaHooks["useCalendarEvents<br/>lib/hooks/event.ts"]
+  AgendaShell --> MonthView[month-view]
+  AgendaShell --> DayView[day-view]
+  AgendaShell --> EventDialog[event-dialog]
+  AgendaHooks --> AgendaStore[("IndexedDB jm_agenda<br/>event-store")]
 ```
 
 ## Seções
@@ -71,10 +83,13 @@ e pelos dois modos.
 | `AuthPage` | `auth/page.tsx` | Ponto de entrada da rota `/auth`. | nenhum |
 | `HomeLayout` | `(home)/layout.tsx` | Fundo da página e cabeçalho da rota protegida; contém `AppHeader`. | nenhum |
 | `AppShell` | `app-shell.tsx` | Abas de modo, validação, exportação, composição dos hooks; contém `DocumentPreview`. | aviso, ocupado, limpeza armada, imagens |
-| `AppHeader` | `components/app-header.tsx` | Marca, atalho entre `/` e `/historico` (ícone muda com a rota) e sair; usado pelos dois layouts. | nenhum (lê `usePathname`) |
+| `AppHeader` | `components/app-header.tsx` | Marca, atalhos entre `/`, `/historico` e `/agenda` (o atalho da rota aberta desaparece) e sair; usado pelos três layouts. | nenhum (lê `usePathname`) |
 | `HistoryPage` | `historico/page.tsx` | Ponto de entrada de `/historico`; carrega `HistoryShell` (`ssr: false`). | nenhum |
 | `HistoryLayout` | `historico/layout.tsx` | Fundo e cabeçalho da rota do histórico; contém `AppHeader`. | nenhum |
 | `HistoryShell` | `historico/history-shell.tsx` | Filtro orçamento/recibo, lista de cards e ações (abrir, baixar, pedir orçamento). Contém `HistoryCard` e `HistoryList` (grade virtualizada). | filtro, aviso, card ocupado |
+| `AgendaPage` | `agenda/page.tsx` | Ponto de entrada de `/agenda`; carrega `AgendaShell` (`ssr: false`). | nenhum |
+| `AgendaLayout` | `agenda/layout.tsx` | Fundo e cabeçalho da rota da agenda; contém `AppHeader`. | nenhum |
+| `AgendaShell` | `agenda/agenda-shell.tsx` | Estado da agenda (mês exibido, dia aberto, diálogo), aviso de falha do IndexedDB, botão flutuante de criar. Contém `MonthNavigation`. | hoje, mês, dia aberto, diálogo |
 | `LoginScreen` | `auth/login-screen.tsx` | Formulário de entrada; grava o cookie e navega para `/`. | usuário, senha, “manter conectado”, erro |
 | `BudgetForm` | `budget-form.tsx` | Compõe cliente, busca, itens e total do orçamento; edita os itens. Contém `ProductSearch`, `BudgetItems` e `AddProductSplitButton`. | nenhum (ref da busca) |
 | `ClientFields` | `client-fields.tsx` | Nome, data e CNPJ do cliente (usado nos dois modos). | nenhum |
@@ -139,6 +154,23 @@ correspondente.
 | `useFlash` | `lib/hooks/flash.ts` | `{ flashId, flash }` para destacar item novo por 1,5 s. |
 | `useDocumentId` | `lib/hooks/document-id.ts` | `{ id, renew }` do documento em edição (cria na primeira visita, renova em “Novo documento”). |
 | `useHistoryEntries` | `lib/hooks/history.ts` | `{ entries, loading, failed }` do IndexedDB, sem os expirados. |
+| `useCalendarEvents` | `lib/hooks/event.ts` | `{ events, loading, failed, create, update, remove }` da agenda, sem os expirados. `events` é `null` durante a leitura inicial. |
+| `useDocumentPrefill` | `lib/hooks/document-prefill.ts` | Consome uma única vez, na montagem, o pedido de documento deixado pelo agendamento (`takeDocumentPrefill`) e chama `onPrefill`. |
+
+### Documento vindo do agendamento
+
+- O agendamento não navega com query string: ele grava um pedido em
+  `localStorage` (`jm_doc_prefill`, ver `lib/document-prefill.ts`) e faz
+  `router.push("/")`. A rota nova monta outro `AppShell`, e é a montagem que lê o
+  pedido.
+- `useDocumentPrefill` chama `takeDocumentPrefill`, que **sempre apaga a chave**:
+  o pedido vale uma vez só e não volta ao recarregar a página.
+- `applyPrefill` no `AppShell` grava o cliente no documento do modo escolhido,
+  troca a aba (`budget` → orçamento, `receipt` → recibo) e avisa “Cliente
+  preenchido pelo agendamento. Confira os itens e exporte.”.
+- O pedido só traz o cliente e o modo; os itens continuam por conta do usuário.
+- O pedido passa pelo `localStorage` porque a navegação entre rotas cria uma
+  árvore nova do React, sem estado compartilhado.
 
 ### Handlers
 
@@ -168,14 +200,17 @@ correspondente.
 
 ## `AppHeader` (cabeçalho compartilhado)
 
-- Fica em `src/components` porque os dois layouts (`(home)` e `historico`) o
-  usam; não depende do documento aberto, só da rota (`usePathname`).
+- Fica em `src/components` porque os três layouts (`(home)`, `historico` e
+  `agenda`) o usam; não depende do documento aberto, só da rota (`usePathname`).
 - À esquerda, o seletor de empresa: a marca da empresa escolhida abre um menu com
   “J&M System” e “Vision Tech”. A troca vale na hora para a prévia e para os
   próximos PDFs; o documento em edição não muda.
-- À direita, o atalho entre as telas e “Sair”.
-- O atalho é um `Link` com ícone `History` em `/` e ícone `FileText` em
-  `/historico` (o `aria-label` acompanha: “Histórico” / “Voltar para o orçamento”).
+- À direita, os atalhos entre as telas e “Sair”.
+- Em `/historico` e `/agenda` aparece o atalho “Voltar para o orçamento”
+  (ícone `FileText`) que leva a `/`.
+- O atalho do histórico (ícone `History`, rótulo “Histórico”) aparece em qualquer
+  rota que não seja `/historico`; o da agenda (ícone `CalendarDays`, rótulo
+  “Agenda”) aparece em qualquer rota que não seja `/agenda`.
 
 ## `HistoryShell` (`/historico`)
 
@@ -201,6 +236,127 @@ correspondente.
   - **Pedir orçamento** (só em orçamento): `quoteText` monta a lista
     `produto  quantidadeX` e copia para a área de transferência.
 - O arquivo exportado nunca é guardado: o card redesenha o PDF quando pedido.
+
+## `AgendaShell` (`/agenda`)
+
+- Abre sempre na **visão do mês** do mês atual; o estado da tela é só `today`
+  (o dia de hoje, fixado ao abrir), `month` (`{ year, month }`), `openDay` (dia
+  aberto ou `null`) e `dialog` (criação/edição em andamento).
+- Lê os agendamentos por `useCalendarEvents` e mostra “Carregando agenda…”
+  enquanto o IndexedDB responde. Se o IndexedDB falhar, aparece um aviso âmbar
+  (“os agendamentos não serão salvos”) e a agenda continua usável com a lista
+  vazia.
+- `MonthNavigation` (declarado no topo do arquivo) concentra o cabeçalho: título
+  “Dezembro 2026”, botão **Hoje**, seta de ano anterior/próximo (duas pontas) e
+  seta de mês anterior/próximo. Mês e ano mudam sem sair da tela; a virada de
+  ano é feita por `Date`, sem tratamento especial.
+- **Hoje** fica desabilitado (opacidade baixa, `pointer-events-none` do `Button`)
+  quando o mês exibido já é o mês atual: o atalho não teria efeito.
+- O botão flutuante **Criar agendamento** (`Plus`, 56 px, canto inferior direito)
+  está sempre visível enquanto a página não estiver carregando. Ele abre o
+  formulário sem restrições (`origin: "free"`).
+- A **origem** do formulário define o que vem travado (`CreateOrigin`). O `key`
+  do diálogo inclui a origem e o início (`create-<origem>-<início>`), então cada
+  abertura monta um formulário novo.
+
+| Origem | Como abre | Travado |
+| --- | --- | --- |
+| `free` | botão flutuante | nada |
+| `day` | botão **Agendamento** da visão do dia | data de início |
+| `hour` | clique em uma faixa de hora | data e hora de início |
+
+- O dia proposto quando a criação vem de fora da visão do dia é hoje (se o mês
+  exibido é o atual) ou o dia 1 do mês exibido.
+- A visão do dia é um estado do `AgendaShell` (não é rota): voltar ao mês
+  preserva o mês que estava aberto.
+
+## `MonthView` (visão do mês)
+
+- Grade de 7 colunas dentro de um cartão (`rounded-2xl`, `shadow-sm`) calculada
+  por `monthGrid` (`src/lib/calendar.ts`): começa no domingo e completa as semanas
+  com dias dos meses vizinhos, que aparecem em `bg-neutral-50/80` com o número
+  em cinza claro.
+- Cabeçalho dos dias da semana `D S T Q Q S S` é decorativo (`aria-hidden`) e
+  usa fundo `bg-neutral-50`.
+- Cada dia é um `<button>` com `data-date="yyyy-mm-dd"` e `aria-label`
+  “`<dia da semana>, <sem agendamentos | N agendamentos>[, hoje]`”.
+- O destaque de hoje é uma pílula na cor da marca (`bg-brand`, número branco) e
+  só aparece quando a célula pertence ao mês exibido (`cell.inMonth`).
+- Passar o mouse em um dia do mês abre um leve tom da marca (`bg-brand/[0.04]`).
+- Agendamentos: no celular até 3 marcadores coloridos + “+N”; a partir de `sm:`
+  até 2 títulos resumidos (borda esquerda na cor do agendamento, fundo suave e
+  texto na cor de contraste) + “+N mais”.
+
+## `DayView` (visão do dia)
+
+- Cabeçalho em uma única linha, com o mínimo de 44 px de altura: **Voltar ao mês**
+  (seta, separado do restante por um divisor vertical e `gap-3` para evitar
+  toque acidental), dia anterior (`ChevronLeft`), a data centralizada e próximo
+  dia (`ChevronRight`), além do botão de criar — só com o `Plus` no celular e
+  com o texto **Agendamento** a partir de `sm:`.
+- Data centralizada: `formatShortDate` (`dd/mm/aa`) no celular e
+  `formatFullDate` (dia da semana capitalizado + dia + mês) a partir de `sm:`.
+- Corpo: contêiner com rolagem própria (`max-h-[calc(100dvh-210px)]`, classe
+  `scroll-slim` de `globals.css`) de `24 × HOUR_HEIGHT` (64 px por hora),
+  recortado em 24 faixas de uma hora. Cada faixa tem o rótulo `HH:00` e um botão
+  invisível “Criar agendamento às HH:00” que abre o formulário com início na hora
+  e fim uma hora depois (`origin: "hour"`).
+- Passar o mouse sobre a faixa (ou focá-la pelo teclado) mostra um `Plus`
+  discreto no centro da faixa — é a dica visual de que o horário cria
+  agendamento; ele fica atrás dos agendamentos, então só aparece nos horários
+  livres.
+- `scroll-slim` deixa a barra de rolagem fina (6 px) e discreta no computador e
+  **esconde** a barra em telas de toque (`@media (pointer: coarse)`), onde o gesto
+  já indica a rolagem.
+- Os agendamentos vêm de `layoutDay`, que recorta o agendamento ao dia, converte
+  início e fim em deslocamento/altura (altura mínima `MIN_EVENT_HEIGHT`) e
+  distribui agendamentos sobrepostos em faixas horizontais (`lane`/`lanes`).
+- O agendamento é um `<button>` com `pointer-events-auto` (o contêiner é
+  `pointer-events-none`) e `aria-label`
+  “`<título>, HH:MM – HH:MM. Editar agendamento`”.
+- Se o dia aberto for hoje, uma linha na cor da marca marca o horário atual; o
+  valor é atualizado a cada 60 s.
+- Ao abrir (ou trocar de dia) a rolagem vai para `scrollMinutesForDay`: o início
+  do primeiro agendamento do dia ou, se não houver, o horário atual.
+- Dia sem agendamentos mostra a dica “Nenhum agendamento neste dia. Toque em um
+  horário para criar.”, fixada no topo da rolagem.
+
+## `EventDialog` (criar / editar / remover)
+
+- É o mesmo `Dialog` para criar e editar; o alvo (`EventDialogTarget`) diz se é
+  `create` (com `origin`, início e fim já preenchidos) ou `edit` (com o
+  agendamento). O `DialogDescription` explica a origem quando ela trava algo.
+- Campos: título, **cliente (opcional)**, data + hora de início, data + hora de
+  fim e cor entre seis opções (`EVENT_COLOR_IDS`, círculos sólidos com `Check`,
+  alvo de toque de 40 px).
+- Data e hora são dois controles: `DateField` (`src/components/date-field.tsx`,
+  compartilhado com os documentos) abre um calendário flutuante na cor da marca
+  com atalhos de mês, e o par de `TimeSelect` escolhe hora e minuto. Os ids são
+  `<prefixo>-date`, `<prefixo>-hour` e `<prefixo>-minute`.
+- `TimeSelect` é um `Select` do Base UI (`components/ui/select.tsx`): o gatilho é
+  um botão compacto com o valor atual (`role="combobox"`, `aria-label` “Hora
+  (Início)”, “Minuto (Início)”…) e a lista abre flutuante, em portal, então não
+  é recortada pela rolagem do diálogo. A lista tem cantos `rounded-xl`, itens com
+  `py-2.5` de respiro, destaque na cor da marca no item selecionado e
+  `.no-scrollbar` de `globals.css` — rola por toque, roda e teclado, mas sem
+  barra visível. Escolher um valor fecha a lista na hora.
+- Travas por origem (`lockStartDate`, `lockStartHour`): `day` desabilita a data
+  de início e `hour` desabilita data e hora — os minutos continuam livres. A data
+  e a hora de fim nunca são travadas.
+- O cliente é opcional (`eventFormSchema.client`, até `EVENT_CLIENT_MAX`
+  caracteres) e serve para preencher o orçamento ou o recibo depois.
+- A validação é do `eventFormSchema`; as mensagens aparecem abaixo do campo
+  (`FieldError`) depois de tentar salvar ou de o campo já ter sido tocado, com
+  `aria-invalid` e `aria-describedby`.
+- Só depois que a gravação no IndexedDB termina com sucesso o diálogo fecha e a
+  lista em memória é atualizada; se falhar, o diálogo continua aberto com os
+  dados e mostra o erro em `role="alert"`.
+- Em agendamento existente há:
+  - **Remover**, que troca o conteúdo do diálogo pela confirmação (“Remover
+    agendamento?”) antes de apagar;
+  - **Documento do cliente**, com os botões **Orçamento** e **Recibo**: gravam o
+    pedido em `jm_doc_prefill` (cliente já preenchido, quando existe) e navegam
+    para `/`.
 
 ## `LoginScreen`
 
@@ -246,12 +402,18 @@ Regras do total:
 
 ## `ClientFields`
 
-- Campos: cliente, data (`type="date"`) e CNPJ opcional (mascarado por `maskCNPJ`).
+- Campos: cliente, data e CNPJ opcional (mascarado por `maskCNPJ`).
 - IDs prefixados com `o` (orçamento) ou `r` (recibo); a validação do `AppShell` usa
   esses IDs para focar o campo com erro (`o-cliente`/`r-cliente`).
-- Usa o contexto de formulário: `<Form schema={clientFieldsSchema}>` +
-  `InputLayout`. Os campos continuam vindo das props e cada edição sobe por
-  `onChange({ campo: valor })` — o `AppShell` segue dono do documento.
+- Usa o contexto de formulário: `<Form schema={clientFieldsSchema}>`, `InputLayout`
+  para os textos e `DateFieldLayout` para a data. Os campos continuam vindo das
+  props e cada edição sobe por `onChange({ campo: valor })` — o `AppShell` segue
+  dono do documento.
+- A data usa o mesmo calendário da agenda (`DateField` em
+  `src/components/date-field.tsx`): o botão mostra `sex., 11 de dez.` (com o ano
+  quando não é o ano corrente) e o calendário abre em portal, no mês da data
+  escolhida. Escolher um dia fecha a lista e grava `yyyy-mm-dd`, o mesmo formato
+  que o PDF (`brDate`) e o histórico esperam.
 - Erro por campo vem de `src/lib/schemas/client.ts`; o campo só aparece inválido
   depois de editado (`dirty`).
 - Reutilizado pelos dois modos; não adicionar regra específica de um documento aqui

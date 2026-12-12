@@ -1,5 +1,72 @@
 import { budget, expect, openBudget, test } from "./support/app";
 
+/** "yyyy-mm-dd" da data local. */
+function dateKey(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** "sex., 15 de dez." — o rótulo que o campo de data mostra. */
+function fieldLabel(date: Date): string {
+  return new Intl.DateTimeFormat("pt-BR", {
+    weekday: "short",
+    day: "2-digit",
+    month: "short",
+  }).format(date);
+}
+
+/** "Janeiro 2027" — título do mês no calendário. */
+function monthTitle(date: Date): string {
+  const month = new Intl.DateTimeFormat("pt-BR", { month: "long" }).format(date);
+  return `${month.charAt(0).toUpperCase()}${month.slice(1)} ${date.getFullYear()}`;
+}
+
+test.describe("calendário da data do documento", () => {
+  test("escolher um dia no calendário preenche o campo", async ({ page }) => {
+    const now = new Date();
+    const target = new Date(now.getFullYear(), now.getMonth(), 15);
+    await openBudget(page, budget({ data: dateKey(now) }));
+    const field = page.locator("#o-data");
+
+    await expect(field).toHaveAttribute("aria-expanded", "false");
+    await field.click();
+    await expect(field).toHaveAttribute("aria-expanded", "true");
+
+    await page.locator(`[data-picker-date="${dateKey(target)}"]`).click();
+
+    await expect(field).toHaveAttribute("aria-expanded", "false");
+    await expect(field).toContainText(String(target.getDate()));
+    await expect(field).toHaveAttribute("aria-label", `Data: ${fieldLabel(target)}`);
+    await expect(page.locator(`[data-picker-date="${dateKey(target)}"]`)).toHaveCount(0);
+  });
+
+  test("as setas trocam o mês exibido no calendário", async ({ page }) => {
+    const now = new Date();
+    const next = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    await openBudget(page, budget({ data: dateKey(now) }));
+    await page.locator("#o-data").click();
+
+    await expect(page.getByText(monthTitle(now))).toBeVisible();
+    await page.getByRole("button", { name: "Próximo mês" }).click();
+    await expect(page.getByText(monthTitle(next))).toBeVisible();
+
+    await page.getByRole("button", { name: "Mês anterior" }).click();
+    await expect(page.getByText(monthTitle(now))).toBeVisible();
+  });
+
+  test("o recibo usa o mesmo calendário", async ({ page }) => {
+    await openBudget(page);
+    await page.getByRole("tab", { name: "Fazer recibo" }).click();
+
+    const field = page.locator("#r-data");
+    await field.click();
+
+    const today = new Date();
+    await page.locator(`[data-picker-date="${dateKey(today)}"]`).click();
+    await expect(field).toHaveAttribute("aria-label", `Data: ${fieldLabel(today)}`);
+  });
+});
+
 test.describe("validação dos campos do cliente", () => {
   test("campo intocado não mostra erro, mesmo inválido", async ({ page }) => {
     await openBudget(page, budget({ cliente: "" }));

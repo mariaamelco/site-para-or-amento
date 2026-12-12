@@ -73,12 +73,22 @@ validade do documento (orçamento e recibo), `documentName`, Sellers/tolerância
 duas camadas da busca, a validação do cliente (`src/lib/unit/form.test.ts` cobre
 `formErrors`, `markDirty`, `formIsValid`, `isFieldInvalid` e `clientFieldsSchema`)
 as regras do histórico (`src/lib/schemas/history.ts` + `src/lib/history.ts`:
-entrada salva por modo, texto do “pedir orçamento” e o prazo de 30 dias) e a
+entrada salva por modo, texto do “pedir orçamento” e o prazo de 30 dias), a
 empresa emissora (`src/lib/schemas/company.ts`: empresas aceitas, valor
 desconhecido volta para a J&M, chaves de assinatura por empresa e entrada antiga
-do histórico sem empresa).
+do histórico sem empresa) e as regras da agenda (`src/lib/dates.ts`,
+`src/lib/schemas/event.ts` e `src/lib/events.ts`: somar dias/meses sem perder o
+dia, prazo de 1 mês que a edição não renova, mensagens do formulário, leitura
+tolerante, cliente opcional e registro antigo sem cliente, grade do mês com dias
+vizinhos em `src/lib/calendar.ts`, faixas do dia com agendamentos sobrepostos lado
+a lado e altura proporcional) mais o pedido de documento
+(`src/lib/schemas/document-prefill.ts` e
+`src/lib/document-prefill.ts`: modo e cliente válidos, pedido inválido
+descartado e leitura destrutiva, que só devolve o pedido uma vez).
 
-No Playwright, `e2e/client-fields.spec.ts` cobre o erro do cliente e o CNPJ,
+No Playwright, `e2e/client-fields.spec.ts` cobre o erro do cliente, o CNPJ e a
+escolha da data no **calendário do documento** (clicar no dia escreve `#o-data`,
+as setas mudam de mês e o recibo usa o mesmo controle),
 `e2e/budget-items.spec.ts` cobre quantidade/valor unitário zerados (borda, mensagem
 e erro por linha), `e2e/export-gating.spec.ts` cobre o bloqueio de PDF/imagem/cópia
 enquanto o documento tem erro e `e2e/history.spec.ts` cobre o filtro padrão, o card
@@ -89,10 +99,20 @@ login, a troca pelo cabeçalho (a faixa do cabeçalho na prévia muda de vermelh
 para prata), o nome de assinante separado por empresa e a empresa gravada no
 histórico. `e2e/share.spec.ts` cobre a entrega: no celular, o compartilhamento
 recebe só o arquivo (sem link nem texto) e, se pedir outro toque, aparece
-“Enviar arquivo”; no computador, o arquivo é baixado.
+“Enviar arquivo”; no computador, o arquivo é baixado. `e2e/agenda.spec.ts` cobre
+a agenda: navegação de mês e de ano (inclusive virada de ano), destaque de hoje só
+no mês atual, **Hoje desabilitado** quando o mês aberto já é o atual, abrir o dia e
+voltar ao mês, criação por formulário e por horário vazio, lista de horários
+(hora e minuto escolhidos na lista flutuante), as **três origens do formulário**
+(o que cada uma trava), cliente opcional, edição, remoção com confirmação,
+agendamento que atravessa dias, agendamento salvo depois de recarregar, prazo de
+1 mês (editar não renova), registro inválido ignorado, falha do IndexedDB com
+aviso e formulário aberto no erro, geração de **orçamento** e de **recibo** com o
+cliente do agendamento (pedido consumido uma única vez) e área de toque de 44 px.
 
 O IndexedDB não tem teste unitário (depende do navegador): o comportamento de
-gravar, listar e expirar é coberto pelo `e2e/history.spec.ts`.
+gravar, listar e expirar é coberto pelo `e2e/history.spec.ts` e pelo
+`e2e/agenda.spec.ts`.
 
 ## Validação mínima por tipo de mudança
 
@@ -103,6 +123,7 @@ gravar, listar e expirar é coberto pelo `e2e/history.spec.ts`.
 | Componente/página | `bun run typecheck` + `bun run lint` |
 | Formulário/validação/exportação | `bun run typecheck` + `bun test` + `bun run test:e2e` |
 | Histórico (rota, IndexedDB, cards) | `bun run typecheck` + `bun test` + `bun run test:e2e` |
+| Agenda (rota, IndexedDB, mês/dia) | `bun run typecheck` + `bun test` + `bun run test:e2e` |
 | Documento/PDF | `bun run typecheck` + `bun test` + conferir prévia e PDF manualmente (nas duas empresas) |
 | Catálogo/script | `bun scripts/atualizar-catalogo.mjs` (quando seguro) + `bun test` |
 | Versão/deploy | `bun run build` |

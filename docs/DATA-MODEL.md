@@ -17,6 +17,9 @@ Definidos em `src/lib/types.ts`.
 | `Notice` | `text`, `kind` (`"" \| "ok" \| "err"`) | Mensagem de status. |
 | `SignatureSettings` | `raw`, `clean`, `name` | Tipo declarado; o `AppShell` mantém esses campos em estados separados. |
 | `HistoryEntry` | `id`, `savedAt`, `cliente`, `data`, `total`, `signature`, `company?`, `mode` + `doc` | União discriminada por `mode`: guarda o orçamento ou o recibo inteiro para gerar o PDF de novo. Ver [Histórico](#histórico-indexeddb). |
+| `EventColor` | `"red" \| "orange" \| "green" \| "blue" \| "violet" \| "gray"` | Cor do agendamento da agenda; os tons de cada uma estão em `EVENT_COLORS` (`src/lib/events.ts`). |
+| `CalendarEvent` | `id`, `title`, `client?`, `start`, `end`, `color`, `createdAt`, `expiresAt` | Agendamento da agenda; `start`/`end`/`createdAt`/`expiresAt` são timestamps em ms. `client` é opcional (registros antigos não têm). Ver [Agenda](#agenda-indexeddb). |
+| `DocumentPrefill` | `mode` (`"budget" \| "receipt"`), `client?` | Pedido de documento deixado por um agendamento. Em `src/lib/schemas/document-prefill.ts`. Ver [Chaves do localStorage](#chaves-do-localstorage). |
 | `LoadedImage` | `source`, `width`, `height` | Em `src/lib/document/canvas.ts`; imagem pronta para canvas. |
 | `CompanyId` | `"jm" \| "vision"` | Em `src/lib/companies.ts`; empresa que emite o documento. Ver [Empresas](#empresas). |
 
@@ -176,6 +179,32 @@ reaproveitados pelos schemas de documento, para não duplicar a regra do CNPJ.
 - `receiptFormSchema` (cliente + itens) é o schema que o `AppShell` usa para
   calcular a validade do recibo e habilitar a exportação.
 
+## Validação do agendamento (`src/lib/schemas/event.ts`)
+
+| Regra | Schema | Mensagem |
+| --- | --- | --- |
+| Título obrigatório (sem espaços nas pontas) | `eventFormSchema` (`title`) | “Informe o título do agendamento.” |
+| Cliente opcional (até `EVENT_CLIENT_MAX` = 120 caracteres) | `eventFormSchema` (`client`) | “O nome do cliente é muito longo.” |
+| Início informado | `eventFormSchema` (`start`) | “Informe o início do agendamento.” |
+| Fim informado | `eventFormSchema` (`end`) | “Informe o fim do agendamento.” |
+| Início é uma data válida | `superRefine` + `parseDateTimeLocal` | “Informe um início válido.” |
+| Fim é uma data válida | `superRefine` + `parseDateTimeLocal` | “Informe um fim válido.” |
+| Fim depois do início | `superRefine` (`end > start`) | “O fim deve ser depois do início.” |
+| Cor entre as opções | `eventColorSchema` (`red`, `orange`, `green`, `blue`, `violet`, `gray`) | mensagem padrão do zod |
+
+- `eventFormSchema` trabalha com `start`/`end` no formato do `datetime-local`
+  (`yyyy-mm-ddTHH:mm`); `parseDateTimeLocal` converte para timestamp e
+  `toDateTimeLocal` faz o caminho de volta. `client` tem `.default("")` e é
+  gravado sem espaços nas pontas.
+- `calendarEventSchema` é a **leitura tolerante** do IndexedDB: exige `id`,
+  `title`, `start`, `end`, `color`, `createdAt` e `expiresAt`, exige `end >
+  start` e `expiresAt > createdAt`, e descarta o registro inválido em vez de
+  quebrar a tela. `client` é opcional e um valor estragado vira `undefined`
+  (`.catch(undefined)`) sem invalidar o agendamento.
+- `eventExpiresAt(createdAt)` calcula `createdAt + 1 mês`
+  (`EVENT_TTL_MONTHS = 1`) e `eventExpired(event, now)` decide se o agendamento
+  já venceu.
+
 ## Chaves do `localStorage`
 
 Definidas em `STORAGE_KEYS` (`src/lib/storage.ts`). **Não renomeie** essas chaves
@@ -194,6 +223,7 @@ usava não perca dados.
 | `jm_sig_raw_vision`, `jm_sig_clean_vision`, `jm_sig_name_vision` | assinatura da Vision Tech (mesmos formatos) | `AppShell` |
 | `jm_doc_id` | id do documento em edição (`string`) | `useDocumentId` |
 | `jm_company` | `"jm"` ou `"vision"` | `useCompany` / `saveCompany` (login, cabeçalho, “Abrir” no histórico) |
+| `jm_doc_prefill` | `DocumentPrefill` em JSON (`mode` + cliente) | `queueDocumentPrefill` (botão **Orçamento**/**Recibo** do agendamento); apagada por `takeDocumentPrefill` |
 
 ### Regras de leitura
 
@@ -203,6 +233,10 @@ usava não perca dados.
   (`{ ...defaultBudget(), ...saved }`). Isso permite **adicionar campos novos** sem
   quebrar dados antigos.
 - Itens salvos são aceitos só se `Array.isArray(saved.items)`.
+- `jm_doc_prefill` tem **posição única e leitura destrutiva**: `queueDocumentPrefill`
+  sobrescreve o pedido anterior e `takeDocumentPrefill` sempre apaga a chave, para
+  o pedido não voltar a ser aplicado ao recarregar a página. Valor inválido é
+  descartado por `documentPrefillSchema` sem quebrar a tela.
 
 ### Regras de gravação
 
@@ -259,6 +293,54 @@ cada um carrega o conteúdo completo. A biblioteca é o **Dexie**
 - Entradas inválidas ou expiradas são ignoradas na listagem (não derrubam a
   página).
 
+## Agenda (`IndexedDB`)
+
+Os agendamentos da agenda vivem em **IndexedDB**, em um banco próprio, também pelo
+**Dexie** (`src/lib/event-store.ts`).
+
+```ts
+// banco "jm_agenda", tabela "events"
+"id, start, expiresAt"
+```
+
+| Campo | Para que serve |
+| --- | --- |
+| `id` | **Chave primária**, gerada na criação (`newEventId`: `crypto.randomUUID`, com alternativa se não existir). |
+| `title` | Título do agendamento; gravado sem espaços nas pontas. |
+| `client` | Nome do cliente (opcional, até 120 caracteres); usado para gerar orçamento/recibo. Registros antigos não têm o campo. |
+| `start`, `end` | Timestamps (ms) de início e fim. `end > start` é obrigatório. |
+| `color` | `EventColor`; define o tom usado no mês e no dia. |
+| `createdAt` | Momento da criação; **não muda** ao editar. |
+| `expiresAt` | `createdAt + 1 mês`; **não muda** ao editar. |
+| `start` (índice) | Consultar os agendamentos de um período. |
+| `expiresAt` (índice) | Localizar e apagar os vencidos. |
+
+Operações (`src/lib/event-store.ts`):
+
+- **Listar** (`listEvents`): apaga os vencidos (`pruneExpiredEvents`), lê por
+  `start`, valida cada linha com `calendarEventSchema`, descarta inválidas e
+  vencidas, e devolve a lista ordenada em memória. É dessa lista que saem o mês
+  e o dia — não há consulta por período na renderização.
+- **Criar** (`createEvent`): gera `id`, `createdAt = agora` e
+  `expiresAt = createdAt + 1 mês`.
+- **Editar** (`updateEvent`): troca título, cliente, início, fim e cor mantendo
+  `createdAt` e `expiresAt` — editar **não renova** a validade.
+- **Remover** (`deleteEvent`): apaga pelo `id`.
+- **TTL de 1 mês**: `pruneExpiredEvents` usa o índice (`expiresAt <= agora`)
+  antes de cada leitura e gravação; mesmo depois da limpeza, `listEvents`
+  reaplica `eventExpired` para cobrir a página aberta por muito tempo.
+  Agendamento vencido não aparece em nenhuma tela.
+- **Ordem das coisas**: a interface só é atualizada depois que a operação
+  termina com sucesso (`useCalendarEvents` chama o store e só então altera o
+  estado). Enquanto a primeira leitura não volta, `events` é `null` e a tela
+  mostra “Carregando agenda…”.
+- **Falha do banco**: erro de IndexedDB na leitura vira lista vazia + `failed`,
+  e a tela avisa que os agendamentos não serão salvos. Erro de gravação sobe para
+  o formulário (que continua aberto com os dados) em vez de fechar o diálogo.
+- **Migração**: o banco usa `this.version(1)`. Uma mudança futura de estrutura
+  deve entrar como `this.version(2).stores(...).upgrade(...)` para migrar os
+  dados sem perdê-los.
+
 ## Autenticação
 
 `src/lib/auth.ts`:
@@ -276,15 +358,17 @@ cada um carrega o conteúdo completo. A biblioteca é o **Dexie**
 
 ## Privacidade
 
-- Documentos, preços, nome, assinatura e o histórico ficam no navegador de quem
-  usa.
+- Documentos, preços, nome, assinatura, o histórico e os eventos da agenda ficam
+  no navegador de quem usa.
 - Não há sincronização entre navegadores ou aparelhos.
 - A única requisição externa do app é para carregar imagens de produto da loja
   Digital Sat (via `/foto/:id`, repassado por `next.config.ts`).
 - “Novo documento” limpa o documento atual e gera um id novo, mas **não** apaga
-  `jm_prices`, a assinatura nem o histórico.
+  `jm_prices`, a assinatura, o histórico nem a agenda.
 - O histórico se apaga sozinho depois de 30 dias (ver
-  [Histórico](#histórico-indexeddb)); o usuário não tem (ainda) botão de limpar.
+  [Histórico](#histórico-indexeddb)); os eventos da agenda, 1 mês depois de
+  criados (ver [Agenda](#agenda-indexeddb)). O usuário não tem (ainda) botão de
+  limpar.
 
 ## Exemplo de `jm_orc`
 

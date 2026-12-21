@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ChevronDown, FileText, History, LogOut } from "lucide-react";
+import { CalendarDays, ChevronDown, FileText, History, LogOut } from "lucide-react";
 import { BrandLogo } from "@/components/brand-logo";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -63,6 +63,7 @@ function CompanySwitcher() {
 export function AppHeader() {
   const pathname = usePathname();
   const onHistory = pathname === "/historico";
+  const onAgenda = pathname === "/agenda";
   const [company] = useCompany();
 
   function handleSignOut() {
@@ -79,17 +80,45 @@ export function AppHeader() {
       <div className="mx-auto flex w-full max-w-[1280px] flex-wrap items-center gap-3 px-4 py-3">
         <CompanySwitcher />
         <div className="ml-auto flex items-center gap-1">
-          <Link
-            href={onHistory ? "/" : "/historico"}
-            aria-label={onHistory ? "Voltar para o orçamento" : "Histórico"}
-            title={onHistory ? "Orçamento" : "Histórico"}
-            className={cn(
-              buttonVariants({ variant: "ghost", size: "icon-sm" }),
-              "text-white/70 hover:bg-white/10 hover:text-white",
-            )}
-          >
-            {onHistory ? <FileText /> : <History />}
-          </Link>
+          {(onHistory || onAgenda) && (
+            <Link
+              href="/"
+              aria-label="Voltar para o orçamento"
+              title="Orçamento"
+              className={cn(
+                buttonVariants({ variant: "ghost", size: "icon-sm" }),
+                "text-white/70 hover:bg-white/10 hover:text-white",
+              )}
+            >
+              <FileText />
+            </Link>
+          )}
+          {!onHistory && (
+            <Link
+              href="/historico"
+              aria-label="Histórico"
+              title="Histórico"
+              className={cn(
+                buttonVariants({ variant: "ghost", size: "icon-sm" }),
+                "text-white/70 hover:bg-white/10 hover:text-white",
+              )}
+            >
+              <History />
+            </Link>
+          )}
+          {!onAgenda && (
+            <Link
+              href="/agenda"
+              aria-label="Agenda"
+              title="Agenda"
+              className={cn(
+                buttonVariants({ variant: "ghost", size: "icon-sm" }),
+                "text-white/70 hover:bg-white/10 hover:text-white",
+              )}
+            >
+              <CalendarDays />
+            </Link>
+          )}
           <Button
             type="button"
             variant="ghost"

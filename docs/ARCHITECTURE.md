@@ -12,7 +12,8 @@ Consequências diretas:
   servidor é `src/proxy.ts`, que verifica o cookie `jm_auth` e manda quem não está
   autenticado para `/auth`.
 - Os dados vivem no `localStorage` (documento em edição) e no `IndexedDB`
-  (histórico) do navegador de quem usa (ver [DATA-MODEL.md](./DATA-MODEL.md)).
+  (histórico e agenda) do navegador de quem usa (ver
+  [DATA-MODEL.md](./DATA-MODEL.md)).
 - O documento A4 é desenhado em `<canvas>` por código imperativo, não por HTML/CSS
   (ver [DOCUMENT-ENGINE.md](./DOCUMENT-ENGINE.md)).
 - O catálogo é um arquivo estático (`public/catalog.json`), atualizado por um
@@ -20,7 +21,7 @@ Consequências diretas:
 
 Stack: Next.js 16 (App Router), React 19, TypeScript estrito, Tailwind CSS 4,
 shadcn/ui (`style: base-nova`) sobre Base UI, Lucide para ícones, `@floating-ui/react`
-para listas flutuantes, Dexie sobre IndexedDB para o histórico e
+para listas flutuantes, Dexie sobre IndexedDB para o histórico e a agenda, e
 `@tanstack/react-virtual` para virtualizar a lista do histórico.
 
 ## Camadas e dependências
@@ -30,13 +31,16 @@ flowchart TD
   Proxy["src/proxy.ts<br/>verifica o cookie jm_auth"]
   Layout["src/app/(home)/layout.tsx<br/>(server component)"]
   HistLayout["src/app/historico/layout.tsx<br/>(server component)"]
-  Header["AppHeader<br/>empresa + atalho + sair<br/>(src/components)"]
+  AgendaLayout["src/app/agenda/layout.tsx<br/>(server component)"]
+  Header["AppHeader<br/>empresa + atalhos + sair<br/>(src/components)"]
   Page["src/app/(home)/page.tsx<br/>(client component)"]
   HistPage["src/app/historico/page.tsx<br/>(client component)"]
+  AgendaPage["src/app/agenda/page.tsx<br/>(client component)"]
   Auth["src/app/auth/page.tsx<br/>(server component)"]
   Login["auth/login-screen.tsx<br/>formulário de entrada"]
   Shell["app-shell.tsx<br/>abas + validação + exportação"]
   HistShell["historico/history-shell.tsx<br/>filtro + cards + ações"]
+  AgendaShell["agenda/agenda-shell.tsx<br/>mês + dia + diálogo"]
   Hooks["hooks da tela<br/>src/lib/hooks/*.ts"]
   Sections["seções da página<br/>src/app/(home)/*.tsx"]
   Shared["componentes reutilizáveis<br/>src/components/*.tsx"]
@@ -45,24 +49,31 @@ flowchart TD
   Lib["regras do app<br/>src/lib/*.ts"]
   Doc["motor do documento<br/>src/lib/document/*"]
   Store["histórico<br/>src/lib/history-store.ts"]
+  EventStore["agenda<br/>src/lib/event-store.ts"]
   Browser["localStorage / IndexedDB / cookies / canvas / clipboard"]
   Static["public/catalog.json, cabeçalhos, logos, fonts"]
 
   Proxy -->|sem jm_auth| Auth --> Login
   Proxy -->|com jm_auth| Layout
   Proxy -->|com jm_auth| HistLayout
+  Proxy -->|com jm_auth| AgendaLayout
   Layout --> Header
   HistLayout --> Header
+  AgendaLayout --> Header
   Layout --> Page
   HistLayout --> HistPage
+  AgendaLayout --> AgendaPage
   Login --> Browser
   Page -->|dynamic ssr:false| Shell
   HistPage -->|dynamic ssr:false| HistShell
+  AgendaPage -->|dynamic ssr:false| AgendaShell
   Shell --> Hooks
   Shell --> Sections
   Shell --> Shared
   HistShell --> Hooks
   HistShell --> Shared
+  AgendaShell --> Hooks
+  AgendaShell --> UI
   Sections --> Shared
   Sections --> Layouts
   Sections --> Lib
@@ -75,11 +86,14 @@ flowchart TD
   HistShell --> Lib
   HistShell --> Doc
   HistShell --> Store
+  AgendaShell --> Lib
+  AgendaShell --> EventStore
   Sections --> UI
   Shared --> UI
   Lib --> Browser
   Doc --> Browser
   Store --> Browser
+  EventStore --> Browser
   Shell --> Static
 ```
 
@@ -110,7 +124,8 @@ orcamento/
 │   ├── export-gating.spec.ts      exportação bloqueada enquanto há erro
 │   ├── company.spec.ts            escolha/troca de empresa (login, cabeçalho, histórico)
 │   ├── share.spec.ts              celular compartilha só o arquivo; computador baixa
-│   └── history.spec.ts            histórico: filtro, card salvo e pedir orçamento
+│   ├── history.spec.ts            histórico: filtro, card salvo e pedir orçamento
+│   └── agenda.spec.ts             agenda: mês, dia, criar/editar/remover e TTL
 ├── public/
 │   ├── catalog.json               catálogo [nome, slug, categoria] — ~2.788 itens
 │   ├── header.png                 cabeçalho J&M usado nos documentos
@@ -135,6 +150,13 @@ orcamento/
 │   │   │   ├── layout.tsx         layout da rota: cabeçalho (AppHeader) e fundo
 │   │   │   ├── page.tsx           carrega o HistoryShell com dynamic ssr:false
 │   │   │   └── history-shell.tsx  filtro, cards e ações + HistoryCard
+│   │   ├── agenda/                rota /agenda (agenda de agendamentos)
+│   │   │   ├── layout.tsx         layout da rota: cabeçalho (AppHeader) e fundo
+│   │   │   ├── page.tsx           carrega o AgendaShell com dynamic ssr:false
+│   │   │   ├── agenda-shell.tsx   mês/dia, navegação e diálogo + MonthNavigation
+│   │   │   ├── month-view.tsx     grade do mês
+│   │   │   ├── day-view.tsx       faixas de hora com os agendamentos posicionados
+│   │   │   └── event-dialog.tsx   formulário de criar/editar e confirmar remoção
 │   │   ├── auth/                  rota /auth (tela de login)
 │   │   │   ├── login-screen.tsx
 │   │   │   └── page.tsx
@@ -149,11 +171,13 @@ orcamento/
 │   │   │       ├── field.tsx          liga um campo ao contexto (id, erro, setter)
 │   │   │       └── input/
 │   │   │           ├── input.layout.tsx          InputLayout (campo de texto)
+│   │   │           ├── date-field.layout.tsx     DateFieldLayout (data no formulário)
 │   │   │           └── money-input.layout.tsx    MoneyInputLayout (valor em R$)
 │   │   ├── app-header.tsx          cabeçalho das rotas protegidas (empresa, atalho, sair)
 │   │   ├── share-files-dialog.tsx  “Enviar arquivo” quando o celular pede outro toque
 │   │   ├── auto-grow-textarea.tsx
 │   │   ├── brand-logo.tsx
+│   │   ├── date-field.tsx          campo de data com o calendário flutuante
 │   │   ├── money-input.tsx
 │   │   ├── product-thumb.tsx
 │   │   └── ui/                    primitivas shadcn/ui
@@ -162,9 +186,13 @@ orcamento/
 │       ├── unit/search.test.ts     testes unitários da busca (vitest)
 │       ├── unit/form.test.ts       testes unitários do formulário (vitest)
 │       ├── auth.ts                 credenciais e sessão
+│       ├── calendar.ts             calendário genérico: semana, título do mês, grade do mês
 │       ├── catalog.ts              parse, categorias e busca do catálogo
 │       ├── companies.ts            empresas (J&M, Vision Tech): rodapé, assinante, cabeçalho
+│       ├── dates.ts                datas locais: início do dia, somar dias/meses, chave yyyy-mm-dd
 │       ├── document/               motor do A4 e exportação (export.ts, render.ts…)
+│       ├── event-store.ts          IndexedDB (Dexie) da agenda: criar, editar, remover, expirar
+│       ├── events.ts               regras de exibição da agenda: grade do mês, faixas do dia, cores
 │       ├── hooks/                  hooks de tela (catalog, flash, persisted-state…)
 │       ├── documents.ts            documentos novos (padrões)
 │       ├── form.ts                 dirty/erros por campo a partir de um schema zod
@@ -304,26 +332,51 @@ Detalhes em [DOCUMENT-ENGINE.md](./DOCUMENT-ENGINE.md).
 
 Detalhes do modelo em [DATA-MODEL.md](./DATA-MODEL.md#histórico-indexeddb).
 
+## Fluxo da agenda
+
+1. `AgendaShell` chama `useCalendarEvents`, que lê o IndexedDB via `listEvents`:
+   apaga os vencidos (`expiresAt <= agora`), lê por `start`, valida cada linha
+   com `calendarEventSchema` e descarta o que estiver inválido ou vencido.
+2. Enquanto `events` é `null` a tela mostra “Carregando agenda…”; se a leitura
+   falhar, `failed` liga o aviso e a lista fica vazia.
+3. `MonthView` e `DayView` **não consultam** o banco: recebem a lista já em
+   memória. O mês é montado por `monthGrid` (`src/lib/calendar.ts`) e o dia por
+   `layoutDay` (recorte ao dia, altura proporcional e faixas para agendamentos
+   sobrepostos), em `src/lib/events.ts`.
+4. Criar, editar e remover passam pelo `EventDialog`, que chama `create`/`update`/
+   `remove` do hook. O hook grava no IndexedDB e **só depois** atualiza o estado —
+   nada é otimista.
+5. Se a gravação falhar, o erro sobe para o diálogo, que continua aberto com os
+   dados preenchidos.
+6. Em um agendamento existente, **Orçamento**/**Recibo** gravam um pedido em
+   `localStorage` (`jm_doc_prefill`, com o modo e o cliente) e navegam para `/`;
+   o `AppShell` consome o pedido **uma única vez** com `useDocumentPrefill`. Só
+   cliente e modo viajam — os itens são do usuário.
+
+Detalhes do modelo e do TTL em [DATA-MODEL.md](./DATA-MODEL.md#agenda-indexeddb).
+
 ## Renderização client-only
 
 - `src/app/layout.tsx` é server component: metadados, `lang="pt-BR"` e classes do
   `<body>`.
-- `src/app/(home)/layout.tsx` e `src/app/historico/layout.tsx` são **server
-  components**: desenham o fundo da página e o `AppHeader` compartilhado
-  (`src/components/app-header.tsx`). O cabeçalho aparece na primeira pintura; só o
-  ícone alterna (via `usePathname`).
+- `src/app/(home)/layout.tsx`, `src/app/historico/layout.tsx` e
+  `src/app/agenda/layout.tsx` são **server components**: desenham o fundo da
+  página e o `AppHeader` compartilhado (`src/components/app-header.tsx`). O
+  cabeçalho aparece na primeira pintura; só os atalhos alternam (via
+  `usePathname`).
 - `src/proxy.ts` roda antes das rotas e libera a requisição somente com
   `jm_auth=1`; sem o cookie, redireciona para `/auth`.
 - `src/app/auth/page.tsx` renderiza `LoginScreen`; ao entrar, o cookie é gravado e
   o navegador segue para `/`.
-- `src/app/(home)/page.tsx` e `src/app/historico/page.tsx` são **client
-  components** (`"use client"`) e carregam `AppShell`/`HistoryShell` com
-  `dynamic(..., { ssr: false })` porque o estado inicial depende de `localStorage`
-  e de `IndexedDB`. O `dynamic` com `ssr: false` não é permitido em server
-  component no Next 16 — é por isso que os `page.tsx` são clientes.
-- Por isso, **não** importe `app-shell` nem `history-shell` diretamente em um
-  server component e não remova o `ssr: false` sem mover a leitura de
-  `localStorage`/`IndexedDB` para dentro de efeitos.
+- `src/app/(home)/page.tsx`, `src/app/historico/page.tsx` e
+  `src/app/agenda/page.tsx` são **client components** (`"use client"`) e carregam
+  `AppShell`/`HistoryShell`/`AgendaShell` com `dynamic(..., { ssr: false })`
+  porque o estado inicial depende de `localStorage` e de `IndexedDB`. O `dynamic`
+  com `ssr: false` não é permitido em server component no Next 16 — é por isso que
+  os `page.tsx` são clientes.
+- Por isso, **não** importe `app-shell`, `history-shell` nem `agenda-shell`
+  diretamente em um server component e não remova o `ssr: false` sem mover a
+  leitura de `localStorage`/`IndexedDB` para dentro de efeitos.
 
 ## Onde colocar código novo
 
@@ -339,7 +392,7 @@ Detalhes do modelo em [DATA-MODEL.md](./DATA-MODEL.md#histórico-indexeddb).
 | Hook de estado/efeito de tela | `src/lib/hooks/<nome>.ts` | Nome sem `use-`; exporta `use<Nome>`. |
 | Primitiva de UI | `src/components/ui/` | Use `bunx shadcn@latest add <nome>`. |
 | Cálculo/regra de negócio | `src/lib/*.ts` | Funções puras sempre que possível. |
-| Persistência no navegador | `src/lib/storage.ts` (localStorage) ou `src/lib/history-store.ts` (IndexedDB) | Toda escrita passa por um desses dois módulos. |
+| Persistência no navegador | `src/lib/storage.ts` (localStorage), `src/lib/history-store.ts` e `src/lib/event-store.ts` (IndexedDB) | Toda escrita passa por um desses módulos. |
 | Validação de dados/regra de negócio | `src/lib/schemas/<assunto>.ts` | Sempre com schema zod e teste correspondente. |
 | Desenho/exportação do documento | `src/lib/document/` | Só Canvas e utilidades puras. |
 | Teste de regra | `src/lib/__tests__/lib.test.ts` | `bun test`. |
@@ -379,3 +432,6 @@ Detalhes do modelo em [DATA-MODEL.md](./DATA-MODEL.md#histórico-indexeddb).
 - **O histórico não guarda arquivos** e se apaga sozinho depois de 30 dias
   (`HISTORY_TTL_DAYS`); não troque o IndexedDB por `localStorage` sem revisar o
   tamanho dos dados.
+- **Cada agendamento da agenda expira 1 mês depois de criado** (`EVENT_TTL_MONTHS`) e
+  editar **não** renova esse prazo; a limpeza usa o índice `expiresAt` e a leitura
+  reaplica a checagem. Ver [DATA-MODEL.md](./DATA-MODEL.md#agenda-indexeddb).

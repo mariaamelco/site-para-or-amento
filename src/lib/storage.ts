@@ -15,6 +15,8 @@ export const STORAGE_KEYS = {
   signatureName: "jm_sig_name",
   documentId: "jm_doc_id",
   company: "jm_company",
+  /** Fila de uma posição: cliente que o agendamento manda para o documento. */
+  prefill: "jm_doc_prefill",
 } as const;
 
 /**
@@ -75,6 +77,15 @@ export function writeFlag(key: string, value: boolean): void {
   try {
     if (value) localStorage.setItem(key, "1");
     else localStorage.removeItem(key);
+  } catch {
+    // ignora
+  }
+}
+
+/** Apaga uma chave; usado quando um valor já foi consumido. */
+export function removeKey(key: string): void {
+  try {
+    localStorage.removeItem(key);
   } catch {
     // ignora
   }

@@ -37,6 +37,7 @@ src/app/                    App Router: layout, estilos globais e páginas
   (home)/                   página inicial (rota /) e as seções dela
                             (orçamento, recibo, prévia, ações)
   historico/                página de histórico (rota /historico) e as seções dela
+  agenda/                   página de agenda (rota /agenda) e as seções dela
 src/components/             componentes reutilizáveis (app-header, money-input, product-thumb…)
   ui/                       componentes do shadcn/ui
 src/lib/                    regras do app
@@ -47,7 +48,11 @@ src/lib/                    regras do app
   documents.ts              documento novo (orçamento/recibo)
   history.ts                texto do pedido de orçamento e entrada do histórico
   history-store.ts          histórico no IndexedDB (Dexie) com prazo de 30 dias
-  schemas/                  validação zod das regras (orçamento, recibo, histórico)
+  dates.ts                  contas de data (hoje, somar dias e meses)
+  calendar.ts               calendário (grade do mês, dias da semana, títulos)
+  events.ts                 regras da agenda (faixas do dia, cores, sobreposição)
+  event-store.ts            agenda no IndexedDB (Dexie) com prazo de 1 mês
+  schemas/                  validação zod das regras (orçamento, recibo, histórico, agenda)
   document/                 desenho do A4 e exportação
     render.ts               escolhe orçamento ou recibo e pagina
     budget.ts, receipt.ts   layout de cada documento
@@ -89,7 +94,9 @@ O repasse de `/foto/:id` para a loja (necessário para as fotos aparecerem no PD
 - Os orçamentos, recibos, preços digitados e a assinatura enviada ficam salvos no navegador de quem usa (`localStorage`). Não vão para nenhum servidor e não passam de um navegador para outro.
 - As chaves usadas são as mesmas da versão antiga (`jm_orc`, `jm_rec`, `jm_mode`, `jm_prices`, `jm_sig_raw`, `jm_sig_clean`, `jm_sig_name`, `jm_auth`), então quem já usava o site não perde nada ao trocar de versão no mesmo endereço.
 - O histórico fica num banco do próprio navegador (`IndexedDB`, banco `jm_history`), também sem servidor. O identificador do documento atual é o `jm_doc_id`.
+- A agenda fica em outro banco do mesmo navegador (`IndexedDB`, banco `jm_agenda`); nada de agenda vai para servidor.
 - As fontes são servidas pelo próprio site (`public/fonts`), sem depender do Google Fonts.
+- A data do orçamento e do recibo é escolhida no **mesmo calendário da agenda** (`src/components/date-field.tsx`): o botão mostra a data por extenso e abre um calendário flutuante. O valor guardado continua sendo `aaaa-mm-dd`, então documentos antigos seguem iguais.
 
 ## Histórico de orçamentos e recibos
 
@@ -98,6 +105,17 @@ O repasse de `/foto/:id` para a loja (necessário para as fotos aparecerem no PD
 - O menu de três pontinhos do card tem **Abrir** (carrega o documento de volta na página inicial), **Baixar** (gera o PDF de novo) e, só nos orçamentos, **Pedir orçamento** (copia para a área de transferência a lista de produtos e quantidades, para colar no WhatsApp, por exemplo).
 - O documento entra no histórico quando você baixa o PDF, baixa a imagem ou copia a imagem — ou seja, depois de pronto. Exportar de novo o mesmo documento atualiza o card, em vez de criar outro; **Novo documento** começa um registro novo.
 - O histórico vale só naquele navegador e **expira em 30 dias**. Nenhum arquivo é guardado: o que fica salvo são os dados do documento, e o PDF é gerado na hora em que você clica em **Baixar**.
+
+## Agenda de agendamentos
+
+- No cabeçalho, o ícone de calendário abre a **Agenda**. Ela sempre abre no mês atual, com o dia de hoje destacado.
+- Em cima ficam o mês e o ano, o botão **Hoje** (desabilitado quando o mês aberto já é o atual), as setas de mês (uma para cada lado) e as de ano (duas pontas). Os dias dos meses vizinhos aparecem em cinza. Dias com agendamento mostram marcadores (no celular) ou os títulos resumidos (na tela maior).
+- Toque em um dia para abrir a **visão do dia**: 24 faixas de uma hora com os agendamentos na altura certa. Agendamentos no mesmo horário ficam lado a lado, e o dia de hoje mostra uma linha vermelha na hora atual. A tela já abre rolada no primeiro agendamento (ou na hora atual) e o botão de voltar retorna ao mês que estava aberto.
+- O botão redondo **+** cria um agendamento em qualquer tela. Na visão do dia, tocar em um horário vazio já preenche o início com aquela hora e o fim uma hora depois; passar o mouse na faixa mostra um **+** no centro dela.
+- O que vem travado depende de onde o formulário foi aberto: pelo **+** do mês, tudo é editável; pelo **+** da visão do dia, a data de início fica fixa; pela **faixa de horário**, data e hora de início ficam fixas (só os minutos mudam).
+- O formulário pede título, **cliente (opcional)**, data e hora de início, data e hora de fim e cor. A data abre o **calendário da agenda** (o mesmo do orçamento e do recibo) e a hora abre uma lista flutuante. Fim antes ou igual ao início mostra a mensagem abaixo do campo. Para mudar um agendamento, toque nele; o mesmo formulário abre com **Remover**, que pede confirmação.
+- Em um agendamento existente, **Orçamento** e **Recibo** abrem o documento já com o nome do cliente preenchido, para você completar os itens.
+- Os agendamentos ficam no próprio navegador e **expiram 1 mês depois de criados** — editar não estende esse prazo. Se o navegador bloquear o armazenamento, a agenda abre com um aviso e os agendamentos digitados não serão salvos.
 
 ## Atualização automática do catálogo
 
